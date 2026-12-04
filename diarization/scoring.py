@@ -2,13 +2,44 @@
 
 Rules: collar = 0, skip_overlap = False, one speaker mapping per meeting.
 """
+# Оценка диаризации по регионам.
+# Правила: без допуска на границах (collar = 0), перекрытия речи учитываются,
+# одно сопоставление спикеров на всю встречу.
+
+from pyannote.metrics.diarization import DiarizationErrorRate
+from pyannote.metrics.identification import IdentificationErrorRate
+
+from .regions import get_regions
 
 
+# Переименовывает спикеров гипотезы по эталону (ref),
+# используя одно оптимальное сопоставление на всю встречу в пределах uem.
 def map_hypothesis(ref, hyp, uem):
     """Rename hypothesis speakers using one optimal mapping for the whole meeting."""
-    raise NotImplementedError()
+    # венгерский алгоритм: hyp-спикер -> ref-спикер с максимальным пересечением
+    mapping = DiarizationErrorRate(collar=0.0, skip_overlap=False).optimal_mapping(
+        ref, hyp, uem=uem
+    )
+    # лишним hyp-спикерам даём уникальные имена, чтобы не совпали с ref
+    for label in hyp.labels():
+        mapping.setdefault(label, f"_unmapped_{label}")
+    return hyp.rename_labels(mapping=mapping)
 
 
+# Считает секунды пропусков (missed), ложных срабатываний (false alarm),
+# путаницы спикеров (confusion) и общую длительность речи (total) по каждому региону.
 def score_meeting(ref, hyp, uem):
     """Seconds of missed / false alarm / confusion / total for each region."""
-    raise NotImplementedError()
+    mapped = map_hypothesis(ref, hyp, uem)  # маппинг один раз на всю встречу
+    # IER не ищет маппинг заново, а сравнивает метки как есть
+    metric = IdentificationErrorRate(collar=0.0, skip_overlap=False)
+    scores = {}
+    for name, region in get_regions(ref, uem).items():
+        d = metric(ref, mapped, uem=region, detailed=True)  # оценка только внутри региона
+        scores[name] = {
+            "missed": d["missed detection"],
+            "false_alarm": d["false alarm"],
+            "confusion": d["confusion"],
+            "total": d["total"],  # длительность эталонной речи (с учётом числа спикеров)
+        }
+    return scores

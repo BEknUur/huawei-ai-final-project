@@ -1,13 +1,16 @@
 """Statistics by meetings
 How to run: PYTHONPATH=. python scripts/data_stats.py  ->  results/data_stats.csv
 """
+# Статистика по встречам: длительность, речь, перекрытия, число спикеров.
+# Запуск: PYTHONPATH=. python scripts/data_stats.py  ->  results/data_stats.csv
 
 import csv
 from pathlib import Path
 
 from diarization import get_regions, load_rttm, load_uem
 
-DATA = Path("data")
+DATA = Path("data")  # папка с данными
+# колонки итоговой таблицы
 COLUMNS = [
     "split",
     "meeting",
@@ -20,15 +23,17 @@ COLUMNS = [
 ]
 
 
+# Считает длительности регионов (в секундах) и спикеров для одной встречи.
 def meeting_stats(meeting):
-    ref = load_rttm(DATA / "ref_rttm" / f"{meeting}.rttm")[meeting]
-    uem = load_uem(DATA / "uem" / f"{meeting}.uem")[meeting]
+    ref = load_rttm(DATA / "ref_rttm" / f"{meeting}.rttm")[meeting]  # эталонная разметка
+    uem = load_uem(DATA / "uem" / f"{meeting}.uem")[meeting]  # оцениваемые участки
     regions = get_regions(ref, uem)
 
-    duration = uem.duration()
-    single = regions["single"].duration()
-    overlap = regions["overlap"].duration()
-    nonspeech = regions["nonspeech"].duration()
+    duration = uem.duration()  # общая оцениваемая длительность
+    single = regions["single"].duration()  # говорит один
+    overlap = regions["overlap"].duration()  # говорят несколько
+    nonspeech = regions["nonspeech"].duration()  # тишина
+    # проверка: регионы должны покрывать всё время без пропусков и наложений
     assert abs(single + overlap + nonspeech - duration) < 1e-3, meeting
 
     return {
@@ -36,12 +41,13 @@ def meeting_stats(meeting):
         "duration": duration,
         "single": single,
         "overlap": overlap,
-        "speakers": set(ref.labels()),
+        "speakers": set(ref.labels()),  # множество спикеров встречи
     }
 
 
+# Собирает строку таблицы: секунды -> часы, доля перекрытий в процентах.
 def make_row(split, name, duration, single, overlap, speakers):
-    speech = single + overlap
+    speech = single + overlap  # всё время речи
     return {
         "split": split,
         "meeting": name,
@@ -49,17 +55,20 @@ def make_row(split, name, duration, single, overlap, speakers):
         "speech_h": round(speech / 3600, 3),
         "single_h": round(single / 3600, 3),
         "overlap_h": round(overlap / 3600, 3),
-        "overlap_pct": round(100 * overlap / speech, 1),
+        "overlap_pct": round(100 * overlap / speech, 1),  # % перекрытий от речи
         "n_speakers": len(speakers),
     }
 
 
+# Проходит по dev и test, считает статистику и пишет CSV.
 def main():
     rows = []
     for split in ["dev", "test"]:
+        # список встреч сплита
         meetings = (DATA / "splits" / f"{split}.txt").read_text().split()
         stats = [meeting_stats(m) for m in meetings]
 
+        # строка на каждую встречу
         for s in stats:
             row = make_row(
                 split,
@@ -69,10 +78,12 @@ def main():
                 s["overlap"],
                 s["speakers"],
             )
+            # предупреждаем о подозрительной доле перекрытий
             if not 1 <= row["overlap_pct"] <= 50:
                 print(f"WARNING {s['meeting']}: overlap {row['overlap_pct']}%")
             rows.append(row)
 
+        # итоговая строка по всему сплиту
         rows.append(
             make_row(
                 split,
@@ -80,10 +91,11 @@ def main():
                 sum(s["duration"] for s in stats),
                 sum(s["single"] for s in stats),
                 sum(s["overlap"] for s in stats),
-                set().union(*(s["speakers"] for s in stats)),
+                set().union(*(s["speakers"] for s in stats)),  # уникальные спикеры сплита
             )
         )
 
+    # сохраняем таблицу в results/
     Path("results").mkdir(exist_ok=True)
     with open("results/data_stats.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -91,5 +103,6 @@ def main():
         writer.writerows(rows)
 
 
+# точка входа при запуске как скрипта
 if __name__ == "__main__":
     main()

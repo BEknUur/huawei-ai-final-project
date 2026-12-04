@@ -3,23 +3,26 @@ from collections import defaultdict
 from pyannote.core import Annotation, Segment, Timeline
 
 
+# Читает RTTM-файл: для каждой встречи — разметка «кто когда говорил».
 def load_rttm(path):
     """RTTM -> {meeting_id: Annotation}."""
-    anns = defaultdict(Annotation)
+    anns = defaultdict(Annotation)  # новая встреча -> пустая разметка
     with open(path) as f:
         for line in f:
             p = line.split()
-            if p and p[0] == "SPEAKER":
-                start, dur = float(p[3]), float(p[4])
-                anns[p[1]][Segment(start, start + dur)] = p[7]
+            if p and p[0] == "SPEAKER":  # берём только строки со спикерами
+                start, dur = float(p[3]), float(p[4])  # начало и длительность
+                anns[p[1]][Segment(start, start + dur)] = p[7]  # p[1] — встреча, p[7] — спикер
     return dict(anns)
 
 
+# Читает UEM-файл: для каждой встречи — участки времени, которые оцениваются.
 def load_uem(path):
     """UEM -> {meeting_id: Timeline}."""
     segs = defaultdict(list)
     with open(path) as f:
         for line in f:
-            uri, _, s, e = line.split()
+            uri, _, s, e = line.split()  # встреча, канал, начало, конец
             segs[uri].append(Segment(float(s), float(e)))
+    # склеиваем пересекающиеся участки в одну шкалу времени
     return {uri: Timeline(v).support() for uri, v in segs.items()}
