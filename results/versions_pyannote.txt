@@ -1,0 +1,6 @@
+Name: pyannote.audio	Version: 3.3.2
+Name: pyannote-metrics	Version: 4.3.0
+Name: pyannote-core	Version: 6.1.0
+Name: torch	Version: 2.8.0
+Name: torchaudio	Version: 2.8.0
+Tesla T4

@@ -1,7 +1,7 @@
 # Beknur — pyannote 3.1 (report section 6, appendix, slides)
 
-> Места в `[квадратных скобках]` заполнить цифрами после прогона `notebooks/pyannote.ipynb`
-> (из `results/tuning_pyannote.csv` и `results/runtime_pyannote.csv`).
+Источники цифр: `results/tuning_pyannote.csv`, `results/runtime_pyannote.csv`,
+`results/versions_pyannote.txt`, вывод `notebooks/pyannote.ipynb` (Colab, T4).
 
 ---
 
@@ -26,29 +26,47 @@ three stages.
    segmentation outputs are then stitched back together with the global labels, and the per-frame
    speaker count gives the number of active speakers, including overlaps.
 
-**Setup.** We used pyannote.audio 3.3.2 with PyTorch 2.8.0 on a Colab T4 GPU (exact versions are in
-`results/versions_pyannote.txt`). The input is the 16 kHz Mix-Headset recording. The pipeline gets
-no oracle information: it estimates speech/non-speech and the number of speakers itself.
+**Setup.** We used pyannote.audio 3.3.2 (pyannote.core 6.1.0, pyannote.metrics 4.3.0) with PyTorch
+2.8.0 on a Google Colab Tesla T4 GPU. The input is the 16 kHz Mix-Headset recording. The pipeline
+gets no oracle information: it estimates speech/non-speech and the number of speakers itself.
+The seed is fixed to 42, although inference involves no random sampling.
 
 **Tuning on dev.** Following the rule that settings are chosen on separate meetings, we tuned only
-the clustering threshold. The dev meetings were ES2011a, IS1008a and TS3004a. The grid was
-{0.55, 0.60, 0.65, 0.70, 0.75, 0.80}; the default is 0.7045. Every dev meeting was scored with our
+the clustering threshold. The dev meetings were ES2011a, IS1008a and TS3004a (0.95 h). The grid was
+{0.55, 0.60, 0.65, 0.70, 0.75, 0.80}; the default is 0.7046. Every dev meeting was scored with our
 `score_meeting` (collar 0, overlap scored, one optimal speaker mapping per meeting), and the
-threshold with the lowest pooled dev DER was selected: **θ = [BEST]** (dev DER [x.x]%, Table [N]).
-All other parameters keep their default values. The selected value was then fixed and the
-pipeline was run once on the 16 test meetings.
+threshold with the lowest pooled dev DER was selected: **θ = 0.65** (dev DER 17.1% vs. 17.5% at
+θ = 0.70, the value closest to the default; Table N). All other parameters keep their default
+values. The selected value was then fixed and the pipeline was run once on the 16 test meetings.
 
 | threshold | dev DER | missed | false alarm | confusion | overlap DER | #speakers (ES2011a, IS1008a, TS3004a) |
 |---|---|---|---|---|---|---|
-| 0.55 | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] |
-| … | | | | | | |
-| 0.80 | [ ] | [ ] | [ ] | [ ] | [ ] | [ ] |
+| 0.55 | 18.4% | 6.7% | 5.1% | 6.6% | 33.9% | 4, 7, 7 |
+| 0.60 | 18.0% | 6.7% | 5.1% | 6.2% | 34.0% | 5, 5, 6 |
+| **0.65** | **17.1%** | 6.7% | 5.1% | **5.3%** | **33.0%** | 4, 4, 6 |
+| 0.70 | 17.5% | 6.7% | 5.1% | 5.7% | 34.4% | 4, 5, 7 |
+| 0.75 | 20.0% | 6.7% | 5.1% | 8.3% | 35.0% | 4, 4, 6 |
+| 0.80 | 25.5% | 6.7% | 5.1% | 13.7% | 35.8% | 3, 5, 4 |
 
-*Table [N]. pyannote 3.1 clustering-threshold tuning on dev (from `results/tuning_pyannote.csv`).*
+*Table N. pyannote 3.1 clustering-threshold tuning on dev (reference: 4 speakers in every dev meeting).*
 
-**Runtime.** On the T4 GPU, the 16 test meetings (9.06 h of audio) took [T] min in total, a real-time
-factor of [RTF] (`results/runtime_pyannote.csv`). The estimated number of speakers matched the
-reference in [k]/16 meetings.
+Missed speech and false alarm do not change across the grid. This is expected, because the
+threshold acts only on clustering, after segmentation has already decided where speech and
+overlap are. Only confusion moves: too low a threshold splits speakers, too high a threshold
+merges them (at 0.80, confusion more than doubles).
+
+**Runtime and speaker counts on test.** The 16 test meetings (9.06 h of audio) took 21.8 min in total
+on the T4, a real-time factor of 0.040 (about 25× faster than real time; `results/runtime_pyannote.csv`).
+The raw number of output labels overestimates the speaker count: it matches the reference in only
+1/16 meetings, and EN2002b gets 13 labels instead of 4. Most of the extra labels are tiny clusters,
+though. Counting only speakers with ≥ 30 s of talk time, the count is correct in 10/16 meetings. It is
+too high in the four EN2002 meetings (the meetings with the most overlap, 24–30%) and in ES2004d,
+and too low in TS3003a (2 instead of 4).
+
+**Sanity check.** On the test set, pyannote reaches a pooled DER of **19.1%** (missed 9.5%, false alarm
+3.6%, confusion 6.0%). This is close to the 18.8% that the model authors report for AMI headset-mix
+`only_words` with the same strict scoring (collar 0, overlap included). Region-level results are in
+Section 7.
 
 **Training-data caveat.** The segmentation-3.0 model and the 3.1 pipeline were trained on a mix
 of public corpora, which **includes the AMI training set** (BUT `AMI-diarization-setup` split),
@@ -56,14 +74,27 @@ together with AISHELL-4, AliMeeting, AVA-AVD, DIHARD 3, Ego4D, MSDWild, REPERE a
 Our test meetings come from the official AMI *test* split, which was not used for training, so the
 evaluation is held-out. However, pyannote has seen the same recording conditions (rooms,
 microphones, meeting style), while VBx's x-vector extractor was trained only on VoxCeleb/CN-Celeb.
-This in-domain advantage should be kept in mind when comparing the two systems. The model card
-reports about [18.8]% DER on AMI headset-mix, `only_words`, collar 0 (check this on the HF page
-before citing), which is a sanity reference for our numbers.
+This in-domain advantage should be kept in mind when comparing the two systems.
 
 **Limitations.** (i) Frame-level overlap is limited to 2 speakers, so 3+ speaker overlaps are always
-partly missed. (ii) Only one hyper-parameter was tuned, on 3 dev meetings (0.95 h). (iii) GPU
-inference is not bit-exact across hardware, although the pipeline has no random sampling at
-inference time (seed fixed to 42 anyway).
+partly missed. (ii) Only one hyper-parameter was tuned, on 3 dev meetings (0.95 h), and the curve is
+flat between 0.60 and 0.70 (17.1–18.0%), so the choice of 0.65 over the default is a small gain.
+(iii) GPU inference is not bit-exact across hardware.
+
+---
+
+## Для раздела 7 (Азамату): быстрые цифры pyannote на test
+
+Pooled по 16 митингам, collar 0, один маппинг на митинг (`score_meeting`):
+
+| region | DER | missed | false alarm | confusion |
+|---|---|---|---|---|
+| all | 19.1% | 9.5% | 3.6% | 6.0% |
+| single | 8.4% | — | — | — |
+| overlap | 39.2% | 25.0% | 0.0% | 14.2% |
+
+На overlap DER в 4.7 раза выше, чем на single, и основная часть ошибки там приходится на missed:
+pyannote не находит второго спикера. Полные таблицы считает Азамат (`per_meeting.csv`, `summary.csv`).
 
 ---
 
@@ -86,11 +117,13 @@ def run(m, save_to=None):
 
 # dev tuning: for each threshold, re-instantiate and score with score_meeting
 params = copy.deepcopy(default)
-params["clustering"]["threshold"] = thr
+params["clustering"]["threshold"] = thr      # final: 0.65
 pipe.instantiate(params)
 ```
 
-Full notebook: `notebooks/pyannote.ipynb`.
+Environment note: on Colab (Python 3.13), pyannote.audio 3.3.2 needs `huggingface_hub<1.0` and
+`transformers==4.46.3` (newer versions removed `use_auth_token`). Full notebook with outputs:
+`notebooks/pyannote.ipynb`.
 
 ---
 
@@ -102,15 +135,18 @@ Full notebook: `notebooks/pyannote.ipynb`.
 - WeSpeaker ResNet34 embeddings + agglomerative clustering
 - No oracle VAD, estimates the number of speakers itself
 - Caveat: trained on AMI-train as well (test meetings are held out)
-- Visual: 3-box flowchart (audio → segmentation (10 s windows) → embeddings → clustering → RTTM)
+- Visual: flowchart (audio → segmentation, 10 s windows → embeddings → clustering → RTTM)
 
 **Slide: Tuning and run**
 - Only the clustering threshold is tuned, on 3 dev meetings, grid 0.55–0.80
-- Selected θ = [BEST], dev DER [x.x]%
-- Test: 16 meetings, 9.06 h audio, [T] min on T4 (RTF [RTF])
-- #speakers correct in [k]/16 meetings
+- Selected θ = 0.65, dev DER 17.1% (default 0.70: 17.5%)
+- Threshold changes only confusion; missed and false alarm stay fixed
+- Test: 16 meetings, 9.06 h audio, 21.8 min on T4 (RTF 0.04)
+- Test DER 19.1%: single 8.4%, overlap 39.2% (missed 25.0%)
 - Visual: `figures/pyannote_tuning.png`
 
 Говорить (≈40 с): «pyannote — это современная система, которая в отличие от VBx умеет ставить двух
-спикеров в один момент времени. Мы подобрали только порог кластеризации на dev и зафиксировали его,
-test в подборе не участвовал. Важно: модель видела AMI-train, поэтому у неё преимущество в домене».
+спикеров в один момент времени. Мы подобрали только порог кластеризации на dev, лучший 0.65, и
+зафиксировали его, test в подборе не участвовал. На test DER 19%, это совпадает с тем, что заявляют
+авторы. На перекрытиях ошибка в 4.7 раза выше, чем на одиночной речи, и в основном это пропущенный
+второй спикер. Важно: модель видела AMI-train, поэтому у неё преимущество в домене».
