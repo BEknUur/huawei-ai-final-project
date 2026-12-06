@@ -184,33 +184,34 @@ def best_params():
 
 
 # Фиксируем победителя dev и применяем его ко всем test-встречам без дополнительной настройки.
+def test_one(args):
+    m, Fa, Fb, loopP, xvec_s = args
+    t0 = time.time()
+    hyp = run_vbhmm(m, Fa, Fb, loopP, ROOT / "outputs" / "vbx")
+    vb_s = time.time() - t0
+    audio_s = uem_of(m).duration()
+    total = xvec_s + vb_s
+    row = {"meeting": m, "seconds": round(total, 1), "xvec_s": xvec_s,
+           "vbhmm_s": round(vb_s, 1), "audio_min": round(audio_s / 60, 1),
+           "speakers_hyp": len(hyp.labels()), "speakers_ref": len(ref_of(m).labels()),
+           "rtf": round(total / audio_s, 4)}
+    print(row, flush=True)
+    return row
+
+
 def run_test():
+    from multiprocessing import Pool
     Fa, Fb, loopP = best_params()
     print(f"Fa={Fa} Fb={Fb} loopP={loopP}")
     with open(EXP / "xvec_time.csv") as f:
         xvec_s = {r["meeting"]: float(r["xvec_s"]) for r in csv.DictReader(f)}
-    out = ROOT / "outputs" / "vbx"
-    rows = []
-    for m in split("test"):
-        t0 = time.time()
-        hyp = run_vbhmm(m, Fa, Fb, loopP, out)
-        vb_s = time.time() - t0
-        # Для RTF здесь используется длительность UEM, которая может отличаться от длины WAV.
-        audio_s = uem_of(m).duration()
-        # Полное время складывается из ранее измеренного извлечения векторов и текущей кластеризации.
-        # RTF = время обработки / длительность: значение меньше 1 означает быстрее реального времени.
-        total = xvec_s[m] + vb_s
-        rows.append({"meeting": m, "seconds": round(total, 1), "xvec_s": xvec_s[m],
-                     "vbhmm_s": round(vb_s, 1), "audio_min": round(audio_s / 60, 1),
-                     "speakers_hyp": len(hyp.labels()), "speakers_ref": len(ref_of(m).labels()),
-                     "rtf": round(total / audio_s, 4)})
-        print(rows[-1], flush=True)
+    with Pool(4) as pool:  # vbhmm.py (AHC) однопоточный, митинги независимы
+        rows = pool.map(test_one, [(m, Fa, Fb, loopP, xvec_s[m]) for m in split("test")])
     with open(ROOT / "results" / "runtime_vbx.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
 
 
-# Команда выбирает один этап: lab → xvec → tune → test. Импорт скрипта этапы не запускает.
 if __name__ == "__main__":
     {"lab": make_labs, "xvec": extract_xvectors, "tune": tune, "test": run_test}[sys.argv[1]]()
