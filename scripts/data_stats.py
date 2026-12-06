@@ -29,6 +29,8 @@ def meeting_stats(meeting):
     uem = load_uem(DATA / "uem" / f"{meeting}.uem")[meeting]  # оцениваемые участки
     regions = get_regions(ref, uem)
 
+    # Здесь считаем календарное время: два голоса одновременно дают одну секунду overlap.
+    # В знаменателе DER такая секунда даёт две спикер-секунды — это другая величина.
     duration = uem.duration()  # общая оцениваемая длительность
     single = regions["single"].duration()  # говорит один
     overlap = regions["overlap"].duration()  # говорят несколько
@@ -47,6 +49,7 @@ def meeting_stats(meeting):
 
 # Собирает строку таблицы: секунды -> часы, доля перекрытий в процентах.
 def make_row(split, name, duration, single, overlap, speakers):
+    # Доля overlap считается от времени речи, поэтому тишина не уменьшает этот процент.
     speech = single + overlap  # всё время речи
     return {
         "split": split,
@@ -84,6 +87,7 @@ def main():
             rows.append(row)
 
         # итоговая строка по всему сплиту
+        # Итоговый процент вычисляется из суммарных длительностей, а не средним по встречам.
         rows.append(
             make_row(
                 split,

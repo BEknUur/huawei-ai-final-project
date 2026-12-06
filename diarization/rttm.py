@@ -1,3 +1,5 @@
+# RTTM хранит начало и длительность реплики, UEM — начало и конец окна оценки.
+# Все времена ниже измеряются в секундах.
 from collections import defaultdict
 
 from pyannote.core import Annotation, Segment, Timeline
@@ -12,6 +14,7 @@ def load_rttm(path):
             p = line.split()
             if p and p[0] == "SPEAKER":  # берём только строки со спикерами
                 start, dur = float(p[3]), float(p[4])  # начало и длительность
+                # Annotation связывает временной сегмент с меткой спикера; имена пока не согласованы с эталоном.
                 anns[p[1]][Segment(start, start + dur)] = p[7]  # p[1] — встреча, p[7] — спикер
     return dict(anns)
 

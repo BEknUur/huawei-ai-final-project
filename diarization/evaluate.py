@@ -6,10 +6,13 @@ from .regions import get_regions  # noqa: F401  (для удобства имп�
 from .rttm import load_rttm, load_uem
 from .scoring import score_meeting
 
+# Поток данных: RTTM/UEM → секунды ошибок → DER → сводная таблица и бутстрап.
+# all — весь UEM, остальные три региона образуют его разбиение.
 REGIONS = ["single", "overlap", "nonspeech", "all"]
 SEED = 42
 
 
+# Список идентификаторов встреч определяет выборку; пустые строки игнорируются.
 def read_split(path):
     with open(path) as f:
         return [l.strip() for l in f if l.strip()]
@@ -17,6 +20,7 @@ def read_split(path):
 
 def load_refs(root):
     """Все референсные RTTM и UEM из data/."""
+    # Ключ словаря — ID встречи, значение — разметка спикеров или оцениваемая шкала времени.
     refs, uems = {}, {}
     import glob, os
     for p in glob.glob(f"{root}/data/ref_rttm/*.rttm"):
@@ -31,8 +35,10 @@ def run_scoring(root, system, meetings, refs, uems):
     rows = []
     for mid in meetings:
         hyp = load_rttm(f"{root}/outputs/{system}/{mid}.rttm")
+        # Проверка ID защищает от сравнения эталона одной встречи с ответом другой.
         assert list(hyp) == [mid], f"uri в {system}/{mid}.rttm = {list(hyp)}"
         s = score_meeting(refs[mid], hyp[mid], uems[mid])
+        # Для all оцениваем весь UEM, включая ложную речь системы на эталонной тишине.
         s["all"] = _all_region(refs[mid], hyp[mid], uems[mid])
         for region in REGIONS:
             d = s[region]
@@ -42,6 +48,7 @@ def run_scoring(root, system, meetings, refs, uems):
     return pd.DataFrame(rows)
 
 
+# Сначала согласуем имена спикеров, затем считаем ошибки без нового сопоставления.
 def _all_region(ref, hyp, uem):
     from pyannote.metrics.identification import IdentificationErrorRate
     from .scoring import map_hypothesis
@@ -52,6 +59,8 @@ def _all_region(ref, hyp, uem):
             "confusion": d["confusion"], "total": d["total"]}
 
 
+# DER = (пропуск + ложная тревога + путаница) / эталонные спикер-секунды.
+# Здесь DER — доля (0.25 = 25%); у nonspeech знаменатель нулевой, поэтому NaN.
 def add_der(df):
     df = df.copy()
     err = df.missed_s + df.fa_s + df.conf_s
@@ -61,6 +70,8 @@ def add_der(df):
 
 def summarize(per_meeting):
     """Pooled (суммы секунд по всем митингам) -> проценты от total."""
+    # Сначала суммируем секунды: длинные встречи вносят больший вклад.
+    # Это pooled DER, а не среднее арифметическое DER отдельных встреч.
     g = per_meeting.groupby(["system", "region"], sort=False)[
         ["total_s", "missed_s", "fa_s", "conf_s"]].sum().reset_index()
     ok = g.total_s > 0
@@ -75,18 +86,23 @@ def bootstrap_diff(per_meeting, region="overlap", a="vbx", b="pyannote",
     """Бутстрап по митингам: pooled DER(a) - DER(b) в регионе; 95% CI."""
     d = per_meeting[per_meeting.region == region].copy()
     d["err"] = d.missed_s + d.fa_s + d.conf_s
+    # В строке — встреча, в столбцах — системы: пары сохраняются при пересэмплировании.
     piv_e = d.pivot(index="meeting", columns="system", values="err")
     piv_t = d.pivot(index="meeting", columns="system", values="total_s")
     meetings = piv_e.index.to_numpy()
     rng = np.random.default_rng(seed)
 
+    # Повторно выбранная встреча учитывается несколько раз в числителе и знаменателе.
+    # Разность выражаем в процентных пунктах: положительная означает, что a хуже b.
     def diff(idx):
         der = lambda s: piv_e.loc[idx, s].sum() / piv_t.loc[idx, s].sum()
         return 100 * (der(a) - der(b))
 
     point = diff(meetings)
+    # Выбираем встречи с возвращением; одинаковый набор ID используется для обеих систем.
     boots = np.array([diff(rng.choice(meetings, len(meetings), replace=True))
                       for _ in range(n_iter)])
+    # Центральные 95% бутстрап-разностей дают интервал; отсутствие нуля — критерий significant.
     lo, hi = np.percentile(boots, [2.5, 97.5])
     return {"region": region, "diff": f"{a} - {b}", "n_meetings": len(meetings),
             "n_iter": n_iter, "seed": seed, "diff_pp": point,

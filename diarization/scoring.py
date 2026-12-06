@@ -17,6 +17,8 @@ from .regions import get_regions
 def map_hypothesis(ref, hyp, uem):
     """Rename hypothesis speakers using one optimal mapping for the whole meeting."""
     # венгерский алгоритм: hyp-спикер -> ref-спикер с максимальным пересечением
+    # Метки системы произвольны: SPEAKER_00 и имя из эталона могут обозначать один голос.
+    # Сопоставление по всей встрече не даёт заново выбирать удобные имена для каждого региона.
     mapping = DiarizationErrorRate(collar=0.0, skip_overlap=False).optimal_mapping(
         ref, hyp, uem=uem
     )
@@ -32,6 +34,8 @@ def score_meeting(ref, hyp, uem):
     """Seconds of missed / false alarm / confusion / total for each region."""
     mapped = map_hypothesis(ref, hyp, uem)  # маппинг один раз на всю встречу
     # IER не ищет маппинг заново, а сравнивает метки как есть
+    # Пример: из двух одновременно говорящих верно найден один → секунда пропуска.
+    # На секунде перекрытия двух голосов total увеличивается на две спикер-секунды.
     metric = IdentificationErrorRate(collar=0.0, skip_overlap=False)
     scores = {}
     for name, region in get_regions(ref, uem).items():
