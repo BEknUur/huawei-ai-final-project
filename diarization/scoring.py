@@ -24,7 +24,9 @@ def map_hypothesis(ref, hyp, uem):
     )
     # лишним hyp-спикерам даём уникальные имена, чтобы не совпали с ref
     for label in hyp.labels():
+        # setdefault сохраняет найденную пару и добавляет имя только для спикера без пары.
         mapping.setdefault(label, f"_unmapped_{label}")
+    # Получаем разметку с согласованными именами; исходный hyp сохраняет свои метки.
     return hyp.rename_labels(mapping=mapping)
 
 
@@ -37,9 +39,11 @@ def score_meeting(ref, hyp, uem):
     # Пример: из двух одновременно говорящих верно найден один → секунда пропуска.
     # На секунде перекрытия двух голосов total увеличивается на две спикер-секунды.
     metric = IdentificationErrorRate(collar=0.0, skip_overlap=False)
+    # Результат: scores[регион][компонента] → число спикер-секунд ошибки или эталона.
     scores = {}
     for name, region in get_regions(ref, uem).items():
         d = metric(ref, mapped, uem=region, detailed=True)  # оценка только внутри региона
+        # Приводим длинные названия библиотеки к единым коротким ключам проекта.
         scores[name] = {
             "missed": d["missed detection"],
             "false_alarm": d["false alarm"],

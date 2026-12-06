@@ -35,6 +35,7 @@ def test_renamed_ref_zero():  # другие имена спикеров -> ма
 
 # Удалённый голос должен давать пропуски, не создавая путаницы или ложной речи.
 def test_removed_speaker_only_missed():
+    # Удаляем самого разговорчивого спикера, чтобы получить заметный объём пропусков.
     spk = max(ref.labels(), key=lambda l: ref.label_duration(l))
     hyp = ref.subset([l for l in ref.labels() if l != spk])
     d = _all_region(ref, hyp, uem)
@@ -53,6 +54,7 @@ def test_regions_sum_to_uem():
 def test_all_matches_library_der():
     hyp = load_rttm(f"{ROOT}/outputs/pyannote/{MID}.rttm")[MID]
     d = _all_region(ref, hyp, uem)
+    # Здесь DER — доля; сравниваем с библиотекой при тех же collar, overlap и UEM.
     mine = (d["missed"] + d["false_alarm"] + d["confusion"]) / d["total"]
     lib = DiarizationErrorRate(collar=0.0, skip_overlap=False)(ref, hyp, uem=uem)
     assert abs(mine - lib) < 1e-6, (mine, lib)
@@ -65,6 +67,7 @@ def test_region_components_sum_to_all():
     s = score_meeting(ref, hyp, uem)
     a = _all_region(ref, hyp, uem)
     for k in ["missed", "false_alarm", "confusion", "total"]:
+        # Складываем секунды, а не проценты: у регионов разные знаменатели.
         parts = sum(s[r][k] for r in ["single", "overlap", "nonspeech"])
         assert abs(parts - a[k]) < 1e-3, (k, parts, a[k])
 

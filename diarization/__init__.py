@@ -5,4 +5,5 @@ from .regions import get_regions
 from .scoring import map_hypothesis, score_meeting
 
 # Что экспортируется при `from diarization import *`
+# Этот список определяет экспортируемые имена, а не порядок выполнения этапов.
 __all__ = ["load_rttm", "load_uem", "get_regions", "map_hypothesis", "score_meeting"]

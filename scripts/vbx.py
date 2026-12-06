@@ -18,6 +18,7 @@ from pathlib import Path
 
 # Пути привязаны к файлу скрипта, поэтому запуск не зависит от текущего каталога.
 ROOT = Path(__file__).resolve().parent.parent
+# Добавляем корень в путь импорта, чтобы дочерние запуски находили наш пакет diarization.
 sys.path.insert(0, str(ROOT))
 from diarization import load_rttm, load_uem, score_meeting  # noqa: E402
 
@@ -27,6 +28,8 @@ EXP = ROOT / "exp" / "vbx"  # промежуточные файлы (wav-сим�
 DATA = ROOT / "data"
 
 # аргументы как в run_example.sh
+# THRESHOLD — смещение порога начальной AHC-кластеризации.
+# LDA_DIM — число координат, оставляемых для вероятностной модели голосов.
 THRESHOLD, LDA_DIM = -0.015, 128
 # Fa масштабирует статистики наблюдений, Fb регулирует модели спикеров.
 # loopP задаёт вероятность удержания состояния HMM; сетка содержит 27 комбинаций.
@@ -43,6 +46,7 @@ def ref_of(mid):
     return load_rttm(DATA / "ref_rttm" / f"{mid}.rttm")[mid]
 
 
+# Возвращает Timeline оцениваемых интервалов; речь за этими границами в DER не входит.
 def uem_of(mid):
     return load_uem(DATA / "uem" / f"{mid}.uem")[mid]
 
@@ -64,13 +68,19 @@ def make_labs():
         write_lab(ref_of(mid), DATA / "lab" / f"{mid}.lab")
 
 
+# Одна задача извлечения получает ID встречи и возвращает строку с измеренным временем.
 def xvec_one(mid):
     """predict.py для одного митинга; wav-симлинк {mid}.wav, чтобы uri в RTTM = mid."""
+    # Симлинк даёт аудиофайлу короткое имя встречи, не копируя саму запись.
     wav = EXP / "wav" / f"{mid}.wav"
     if not wav.exists():
         wav.symlink_to(DATA / "audio" / f"{mid}.Mix-Headset.wav")
+    # predict.py принимает список записей, поэтому создаём одноэлементный LIST.
     (EXP / f"{mid}.list").write_text(mid + "\n")
     t0 = time.time()
+    # Запускаем тот же Python, что исполняет этот скрипт. check=True передаёт ошибку дочернего процесса.
+    # ARK содержит векторы, SEG связывает каждый вектор с его временем в записи.
+    # stderr скрыт, поэтому диагностические сообщения predict.py здесь не выводятся.
     subprocess.run([
         sys.executable, str(VBX / "predict.py"),
         "--in-file-list", str(EXP / f"{mid}.list"),
@@ -86,18 +96,23 @@ def xvec_one(mid):
     return row
 
 
+# workers задаёт число процессов: каждый независимо обрабатывает одну встречу.
 def extract_xvectors(workers=1):
     """x-vectors для dev и test; уже готовые (есть в xvec_time.csv) пропускаются."""
     from multiprocessing import Pool
     (EXP / "wav").mkdir(parents=True, exist_ok=True)
     times = EXP / "xvec_time.csv"
+    # Журнал времени используется как признак завершения; наличие ARK/SEG отдельно не проверяется.
     done = set()
     if times.exists():
         with open(times) as f:
             done = {r["meeting"] for r in csv.DictReader(f)}
+    # Извлекаем только встречи без строки в журнале, сохраняя разделение dev/test в исходных списках.
     todo = [m for m in split("dev") + split("test") if m not in done]
+    # map возвращает результаты в порядке todo; запись общего CSV выполняется родительским процессом.
     with Pool(workers) as pool:
         rows = pool.map(xvec_one, todo)
+    # При продолжении дописываем строки; заголовок нужен только для нового файла.
     new = not times.exists()
     with open(times, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["meeting", "xvec_s"])
@@ -106,10 +121,13 @@ def extract_xvectors(workers=1):
         w.writerows(rows)
 
 
+# Возвращает Annotation одной встречи. reuse разрешает чтение уже существующего RTTM.
+# Совпадение параметров с настройками сохранённого RTTM эта функция не проверяет.
 def run_vbhmm(mid, Fa, Fb, loopP, out_dir, reuse=False):
     if not (reuse and (Path(out_dir) / f"{mid}.rttm").exists()):
         _vbhmm(mid, Fa, Fb, loopP, out_dir)
     hyp = load_rttm(Path(out_dir) / f"{mid}.rttm")
+    # Защита от неверного ID: иначе ответ мог бы оцениваться против другой встречи.
     assert list(hyp) == [mid], f"uri в {mid}.rttm = {list(hyp)}"
     return hyp[mid]
 
@@ -133,6 +151,7 @@ def _vbhmm(mid, Fa, Fb, loopP, out_dir):
 
 def pooled(scores, region):
     """Pooled доли по списку score_meeting; region='all' = сумма трёх регионов."""
+    # Три числителя ошибок делим на один total; возвращаем доли, а не проценты.
     keys = ["missed", "false_alarm", "confusion", "total"]
     regs = ["single", "overlap", "nonspeech"] if region == "all" else [region]
     # Суммируем спикер-секунды всех встреч до деления; это взвешивание по объёму речи.
@@ -143,6 +162,7 @@ def pooled(scores, region):
 
 def tune_one(params):
     """Одна комбинация на всех dev-митингах (готовые RTTM переиспользуются)."""
+    # Порядок распаковки соответствует порядку ключей GRID при построении декартова произведения.
     Fa, Fb, loopP = params
     # Отдельный каталог на комбинацию исключает смешивание результатов разных настроек.
     out = EXP / "tune" / f"Fa{Fa}_Fb{Fb}_loopP{loopP}"
@@ -151,6 +171,7 @@ def tune_one(params):
         hyp = run_vbhmm(m, Fa, Fb, loopP, out, reuse=True)
         scores.append(score_meeting(ref_of(m), hyp, uem_of(m)))
         n_spk.append(len(hyp.labels()))
+    # a — ошибка всей встречи, o — только перекрытий; оптимизируем общий dev_DER.
     a, o = pooled(scores, "all"), pooled(scores, "overlap")
     row = {"Fa": Fa, "Fb": Fb, "loopP": loopP,
                      "dev_DER": round(sum(a.values()), 4),
@@ -165,6 +186,7 @@ def tune_one(params):
 
 def tune():
     from multiprocessing import Pool
+    # Перебираем 3 × 3 × 3 набора в четырёх процессах; векторы повторно не вычисляются.
     with Pool(4) as pool:  # x-vectors уже посчитаны, перебор только vbhmm.py
         rows = pool.map(tune_one, list(itertools.product(*GRID.values())))
     with open(ROOT / "results" / "tuning_vbx.csv", "w", newline="") as f:
@@ -185,16 +207,23 @@ def best_params():
 
 # Фиксируем победителя dev и применяем его ко всем test-встречам без дополнительной настройки.
 # vbhmm_s уже готовых RTTM из первого (последовательного) прогона
+# Сохранённые измерения для трёх ранее обработанных встреч нужны при повторном использовании RTTM.
 VBHMM_S_PREV = {"EN2002a": 95.9, "EN2002b": 54.0, "ES2004a": 35.0}
 
 
+# Обрабатывает одну test-встречу с уже выбранными параметрами и собирает данные о времени.
 def test_one(args):
     m, Fa, Fb, loopP, xvec_s = args
+    # Проверяем существование результата до запуска, чтобы отличить чтение RTTM от расчёта модели.
     reused = (ROOT / "outputs" / "vbx" / f"{m}.rttm").exists()
     t0 = time.time()
     hyp = run_vbhmm(m, Fa, Fb, loopP, ROOT / "outputs" / "vbx", reuse=True)
+    # Для известных старых RTTM берём прежний замер. Для остальных готовых RTTM
+    # здесь измеряется чтение результата, поэтому это не полное время прежней кластеризации.
     vb_s = VBHMM_S_PREV.get(m, time.time() - t0) if reused else time.time() - t0
+    # Знаменатель RTF — длительность UEM, которая может отличаться от полной длины WAV.
     audio_s = uem_of(m).duration()
+    # Суммируем извлечение признаков и этап VB-HMM; seconds и rtf описывают весь путь обработки.
     total = xvec_s + vb_s
     row = {"meeting": m, "seconds": round(total, 1), "xvec_s": xvec_s,
            "vbhmm_s": round(vb_s, 1), "audio_min": round(audio_s / 60, 1),
@@ -204,11 +233,13 @@ def test_one(args):
     return row
 
 
+# Читаем победителя dev, обрабатываем test и сохраняем таблицу runtime_vbx.csv.
 def run_test():
     Fa, Fb, loopP = best_params()
     print(f"Fa={Fa} Fb={Fb} loopP={loopP}")
     with open(EXP / "xvec_time.csv") as f:
         xvec_s = {r["meeting"]: float(r["xvec_s"]) for r in csv.DictReader(f)}
+    # Этот цикл последовательный: одновременно выполняется только одна test-встреча.
     rows = [test_one((m, Fa, Fb, loopP, xvec_s[m])) for m in split("test")]
     with open(ROOT / "results" / "runtime_vbx.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -216,5 +247,6 @@ def run_test():
         w.writerows(rows)
 
 
+# Порядок команд: lab → xvec → tune → test; аргумент выбирает функцию через словарь.
 if __name__ == "__main__":
     {"lab": make_labs, "xvec": extract_xvectors, "tune": tune, "test": run_test}[sys.argv[1]]()

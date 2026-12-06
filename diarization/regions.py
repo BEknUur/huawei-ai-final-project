@@ -6,9 +6,11 @@ def get_regions(ref, uem):
     ref = ref.support()  # склеиваем соседние сегменты одного спикера
     speech = ref.get_timeline().support()  # всё время, где хоть кто-то говорит
     overlap = ref.get_overlap()  # участки, где говорят двое и больше
+    # extrude вычитает интервалы одной временной шкалы из другой.
     single = speech.extrude(overlap)  # речь минус перекрытия = один спикер
     nonspeech = uem.extrude(speech)  # оцениваемое время минус речь = тишина
     # обрезаем все регионы по границам UEM
+    # mode="intersection" оставляет только пересечение с UEM, в том числе обрезанные края сегментов.
     return {
         "single": single.crop(uem, mode="intersection"),
         "overlap": overlap.crop(uem, mode="intersection"),

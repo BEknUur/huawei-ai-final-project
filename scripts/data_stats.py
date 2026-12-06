@@ -11,6 +11,7 @@ from diarization import get_regions, load_rttm, load_uem
 
 DATA = Path("data")  # папка с данными
 # колонки итоговой таблицы
+# Порядок полей задаёт столбцы CSV; _h — часы, _pct — проценты.
 COLUMNS = [
     "split",
     "meeting",
@@ -38,6 +39,7 @@ def meeting_stats(meeting):
     # проверка: регионы должны покрывать всё время без пропусков и наложений
     assert abs(single + overlap + nonspeech - duration) < 1e-3, meeting
 
+    # Возвращаем исходные секунды без округления, чтобы суммарная статистика не теряла точность.
     return {
         "meeting": meeting,
         "duration": duration,
@@ -51,6 +53,7 @@ def meeting_stats(meeting):
 def make_row(split, name, duration, single, overlap, speakers):
     # Доля overlap считается от времени речи, поэтому тишина не уменьшает этот процент.
     speech = single + overlap  # всё время речи
+    # Округление выполняется только для представления результатов в CSV.
     return {
         "split": split,
         "meeting": name,
@@ -69,6 +72,7 @@ def main():
     for split in ["dev", "test"]:
         # список встреч сплита
         meetings = (DATA / "splits" / f"{split}.txt").read_text().split()
+        # Сначала считаем каждую встречу; эти же значения используются для строки TOTAL.
         stats = [meeting_stats(m) for m in meetings]
 
         # строка на каждую встречу
@@ -103,6 +107,7 @@ def main():
     Path("results").mkdir(exist_ok=True)
     with open("results/data_stats.csv", "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=COLUMNS)
+        # Первая строка — названия столбцов; далее идут встречи и итоги по выборкам.
         writer.writeheader()
         writer.writerows(rows)
 
