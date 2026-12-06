@@ -26,6 +26,7 @@ notebooks/       по ноутбуку на человека
 outputs/         RTTM систем: pyannote/, vbx/
 results/         csv с метриками
 figures/         графики
+report/          тексты разделов отчёта
 ```
 
 
