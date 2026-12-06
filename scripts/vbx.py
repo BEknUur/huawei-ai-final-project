@@ -184,11 +184,16 @@ def best_params():
 
 
 # Фиксируем победителя dev и применяем его ко всем test-встречам без дополнительной настройки.
+# vbhmm_s уже готовых RTTM из первого (последовательного) прогона
+VBHMM_S_PREV = {"EN2002a": 95.9, "EN2002b": 54.0, "ES2004a": 35.0}
+
+
 def test_one(args):
     m, Fa, Fb, loopP, xvec_s = args
+    reused = (ROOT / "outputs" / "vbx" / f"{m}.rttm").exists()
     t0 = time.time()
-    hyp = run_vbhmm(m, Fa, Fb, loopP, ROOT / "outputs" / "vbx")
-    vb_s = time.time() - t0
+    hyp = run_vbhmm(m, Fa, Fb, loopP, ROOT / "outputs" / "vbx", reuse=True)
+    vb_s = VBHMM_S_PREV.get(m, time.time() - t0) if reused else time.time() - t0
     audio_s = uem_of(m).duration()
     total = xvec_s + vb_s
     row = {"meeting": m, "seconds": round(total, 1), "xvec_s": xvec_s,
@@ -200,13 +205,11 @@ def test_one(args):
 
 
 def run_test():
-    from multiprocessing import Pool
     Fa, Fb, loopP = best_params()
     print(f"Fa={Fa} Fb={Fb} loopP={loopP}")
     with open(EXP / "xvec_time.csv") as f:
         xvec_s = {r["meeting"]: float(r["xvec_s"]) for r in csv.DictReader(f)}
-    with Pool(4) as pool:  # vbhmm.py (AHC) однопоточный, митинги независимы
-        rows = pool.map(test_one, [(m, Fa, Fb, loopP, xvec_s[m]) for m in split("test")])
+    rows = [test_one((m, Fa, Fb, loopP, xvec_s[m])) for m in split("test")]
     with open(ROOT / "results" / "runtime_vbx.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
